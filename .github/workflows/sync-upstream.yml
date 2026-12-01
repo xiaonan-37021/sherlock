@@ -1,0 +1,26 @@
+name: Sync upstream
+
+on:
+  schedule:
+    # Daily at 08:00 Asia/Shanghai (00:00 UTC).
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-master
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync master from upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET_REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Sync upstream master without overwriting local changes
+        run: gh repo sync "$TARGET_REPOSITORY" --source sherlock-project/sherlock --branch master
