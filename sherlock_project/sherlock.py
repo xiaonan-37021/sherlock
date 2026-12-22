@@ -245,9 +245,9 @@ def check_message_query_status(response_text, errors, status_code) -> QueryStatu
     """Determine the query status for a "message"-type site.
 
     The absence of the "not found" message is only meaningful when the server
-    actually answered the request. On a server error (HTTP 5xx) or a rate limit
-    (HTTP 429) the body cannot be trusted, so the status is UNKNOWN rather than
-    a false CLAIMED.
+    actually answered the request. On a server error (HTTP 5xx), a rate limit
+    (HTTP 429) or a refusal (HTTP 403) the body cannot be trusted, so the status
+    is UNKNOWN rather than a false CLAIMED.
     """
     if isinstance(errors, str):
         errors = [errors]
@@ -255,7 +255,8 @@ def check_message_query_status(response_text, errors, status_code) -> QueryStatu
         return QueryStatus.AVAILABLE
     # 429 Too Many Requests: the body is a rate-limit notice, not the
     # profile page, so a missing "not found" marker proves nothing.
-    if status_code >= 500 or status_code == 429:
+    # 403 Forbidden: a block page is not the profile page either.
+    if status_code >= 500 or status_code in (403, 429):
         return QueryStatus.UNKNOWN
     return QueryStatus.CLAIMED
 
@@ -503,7 +504,7 @@ def sherlock(
         # As WAFs advance and evolve, they will occasionally block Sherlock and
         # lead to false positives and negatives. Fingerprints should be added
         # here to filter results that fail to bypass WAFs. Fingerprints should
-        # be highly targetted. Comment at the end of each fingerprint to
+        # be highly targeted. Comment at the end of each fingerprint to
         # indicate target and date fingerprinted.
         WAFHitMsgs = [
             r'.loading-spinner{visibility:hidden}body.no-js .challenge-running{display:none}body.dark{background-color:#222;color:#d9d9d9}body.dark a{color:#fff}body.dark a:hover{color:#ee730a;text-decoration:underline}body.dark .lds-ring div{border-color:#999 transparent transparent}body.dark .font-red{color:#b20f03}body.dark', # 2024-05-13 Cloudflare
@@ -515,6 +516,10 @@ def sherlock(
             r'Client does not have access rights to the content so server is rejecting to give proper response.', # 2026-11-10 DDoS-Guard 403 page, AniWorld (#3202)
             r'SlardarWAF', # 2025-05-17 TikTok SlardarWAF / ByteDance (#2958)
             r'<title>Client Challenge</title>', # 2026-11-10 bot challenge page served with HTTP 200, Houzz (#3224)
+            r'window.POW_CHALLENGE_DATA=', # 2026-12-21 proof-of-work page served with HTTP 202, Airliners and fixya
+            r'<h1>Just a moment...</h1>', # 2026-12-21 bot check page served with HTTP 200, Realmeye
+            r'<title>Security Verification</title>', # 2026-12-21 bot check page served with HTTP 200, Apple Developer
+            r'onload="onCaptchaScriptLoaded()"', # 2026-12-21 Yandex SmartCaptcha page served with HTTP 200, igromania
         ]
 
         WAFHitHeaders = {
@@ -548,6 +553,10 @@ def sherlock(
                     query_status = check_message_query_status(
                         r.text, net_info.get("errorMsg"), r.status_code
                     )
+                    # A site that also checks the status code must not turn
+                    # this refusal into "not found", unless it lists the code.
+                    if r.status_code == 403 and 403 not in (error_codes or []):
+                        no_answer = True
 
                 if "status_code" in error_type and query_status is not QueryStatus.AVAILABLE:
                     query_status = QueryStatus.CLAIMED
